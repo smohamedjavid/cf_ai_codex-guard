@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "codex-guard",
+  "main": "src/server.ts",
+  "compatibility_date": "2026-06-11",
+  "compatibility_flags": ["nodejs_compat"],
+  "ai": { "binding": "AI", "remote": true },
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/agents/*", "/webhooks/*", "/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "class_name": "RepoGuard", "name": "RepoGuard" }]
+  },
+  "workflows": [
+    { "name": "codex-guard-replay", "binding": "REPLAY_WORKFLOW", "class_name": "ReplayWorkflow" },
+    { "name": "codex-guard-pr-check", "binding": "PR_CHECK_WORKFLOW", "class_name": "PrCheckWorkflow" }
+  ],
+  "migrations": [{ "new_sqlite_classes": ["RepoGuard"], "tag": "v1" }],
+  "vars": {
+    // Workers AI model ids. Llama 3.3 70B is the default for rule compiling, judging and chat.
+    "RULE_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "CHAT_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+  },
+  "observability": { "enabled": true }
+  // Secrets (wrangler secret put): GITHUB_TOKEN, GITHUB_WEBHOOK_SECRET. See README.
+}

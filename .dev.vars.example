@@ -1,0 +1,12 @@
+# Fine-grained token: Pull requests (read/write), Commit statuses (read/write), Contents (read).
+# Optional for replays on public repos (lower rate limit), required to post reviews.
+GITHUB_TOKEN=
+# Any long random string; the same value goes in the GitHub webhook settings.
+GITHUB_WEBHOOK_SECRET=
+# Local dev only: lets the UI connect without Cloudflare Access. Never set this in production.
+ALLOW_UNAUTHENTICATED=true
+# Production: the Access team domain (e.g. yourteam.cloudflareaccess.com) and the application's AUD tag.
+ACCESS_TEAM_DOMAIN=
+ACCESS_AUD=
+# Repositories this deployment may govern: owner/name or owner/*, comma-separated. Empty = none (dev: any).
+ALLOWED_REPOS=

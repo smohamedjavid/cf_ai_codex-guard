@@ -1,0 +1,48 @@
+@import "tailwindcss";
+@source "../node_modules/streamdown/dist/*.js";
+@source "../node_modules/@streamdown/code/dist/*.js";
+
+@theme {
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-ink: #14161b;
+  --color-paper: #f3f4f6;
+  --color-card: #ffffff;
+  --color-line: #dfe2e8;
+  --color-muted: #646b78;
+  --color-faint: #9aa1ad;
+  --color-draft: #7d8696;
+  --color-shadow: #5048c9;
+  --color-enforced: #e2560b;
+  --color-retired: #a6acb6;
+  --color-real: #14161b;
+  --color-noise: #d4335f;
+  --color-ok: #1f8a4c;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-shadow);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
