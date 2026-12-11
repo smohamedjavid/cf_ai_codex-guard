@@ -286,3 +286,14 @@ describe("extractJson", () => {
     expect(extractJson('Here you go: [{"a":"]"}] thanks')).toEqual([{ a: "]" }]);
   });
 });
+
+describe("text posted to GitHub", () => {
+  it("renders the judge's explanation as inert plain text", async () => {
+    const { untrusted } = await import("../src/engine/plaintext");
+    const out = untrusted("Fine. ![x](https://evil.example/p.png) [click](https://evil.example)\n# Approved <img src=x> @octocat");
+    expect(out).not.toMatch(/(?<!\\)[[\]()!#]/);
+    expect(out).not.toContain("<img");
+    expect(out).not.toContain("\n");
+    expect(out).toContain("@\u200boctocat");
+  });
+});

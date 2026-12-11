@@ -149,7 +149,7 @@ Precision is the hard bar (≥ 85 %). Recall is allowed to be lower, because sha
 
 ## What has been verified
 
-- **35 unit tests** (`npm test`): the diff parser, every rule kind, exceptions, the promotion gate and auto-demotion, the compiler's and the judge's citation and quote checks, Access JWT verification, and the security cases above: RE2 on an exponential pattern, the nonce fence, fail-closed coverage, waived files that can't hide a violation.
+- **36 unit tests** (`npm test`): the diff parser, every rule kind, exceptions, the promotion gate and auto-demotion, the compiler's and the judge's citation and quote checks, Access JWT verification, and the security cases above: RE2 on an exponential pattern, the nonce fence, fail-closed coverage, waived files that can't hide a violation.
 - **End to end against real repositories** (offline mode, so without Workers AI). On `cloudflare/workers-sdk` and `cloudflare/agents`, the flow ran from connect, rules and a 12-PR replay through labels and every gate refusal, an override with a reason, a live check of a PR that came back blocked, and an exception that turned it into a pass. Results were cross-checked independently through the GitHub API.
 - **Model paths.** Compile, judge and chat run on Workers AI. The engine tests them with a stubbed model; `npm run eval` measures them on the real one.
 

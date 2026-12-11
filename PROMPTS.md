@@ -60,7 +60,7 @@ I built Codex Guard with an AI coding agent (Claude Code), as the assignment enc
 
 > Model-generated regex is untrusted code running on attacker-controlled text. JavaScript regexes backtrack, so a line cap doesn't bound an exponential pattern, and shape heuristics turn into whack-a-mole. Run patterns on a linear-time engine (RE2) so no pattern can backtrack at all. Refuse what RE2 can't compile when the rule is saved, and make a stored pattern that can't run fail closed and say why.
 
-> Model output that reaches GitHub is untrusted too. Neutralise @mentions and HTML in anything the judge wrote before it goes into a review comment.
+> Model output that reaches GitHub is untrusted too. Post anything the judge wrote as inert plain text: one line, Markdown escaped, no HTML, no @mentions, so a PR can't make the bot post a link or an image under its name.
 
 > Not seen means not passed. If a rule can't see everything it needs (a file GitHub sent without a diff, a PR past the file listing, a spent judge budget, a capped rule, a pattern that won't compile), it says so with a finding that blocks like any other on an enforced rule. Skip files an active exception already covers before they count toward any cap, so waived noise can't crowd out a real violation.
 

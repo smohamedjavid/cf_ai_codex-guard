@@ -6,6 +6,7 @@ import { makeJudge } from "./engine/judge";
 import { DEFAULT_MODEL, workersAi } from "./engine/llm";
 import type { Finding, PullRequest } from "./engine/rules";
 import { GitHub, GitHubError } from "./github";
+import { untrusted } from "./engine/plaintext";
 
 const retry = { retries: { limit: 4, delay: "20 seconds" as const, backoff: "exponential" as const }, timeout: "5 minutes" as const };
 
@@ -142,10 +143,6 @@ export class PrCheckWorkflow extends AgentWorkflow<RepoGuard, CheckParams> {
   }
 }
 
-/** A judge's explanation is shaped by the diff it read: no @mentions, no HTML. */
-function untrusted(s: string) {
-  return s.replace(/@/g, "@\u200b").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
 
 function comment(f: Finding, meta?: { title: string; citation: string }) {
   return `**${meta?.title ?? f.ruleId}** (${f.ruleId})\n\n${untrusted(f.message)}\n\n> ${meta?.citation ?? ""}\n\nNeed an exception? Ask Codex Guard with the rule id, a path pattern and a reason.`;
