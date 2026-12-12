@@ -38,6 +38,13 @@ export class GitHub {
       const reset = res.headers.get("x-ratelimit-reset");
       const retryAfter = res.headers.get("retry-after");
       const wait = retryAfter ? Number(retryAfter) : reset ? Math.max(0, Number(reset) - Date.now() / 1000) : undefined;
+      const limited = (res.status === 403 || res.status === 429) && (res.headers.get("x-ratelimit-remaining") === "0" || retryAfter !== null);
+      if (limited) {
+        const mins = wait === undefined ? null : Math.max(1, Math.ceil(wait / 60));
+        const when = mins === null ? "later" : `in about ${mins} minute${mins === 1 ? "" : "s"}`;
+        const hint = this.token ? "" : " Without a GitHub token the limit is 60 requests an hour; set GITHUB_TOKEN to raise it.";
+        throw new GitHubError(`GitHub's rate limit was reached. Try again ${when}.${hint}`, res.status, wait);
+      }
       throw new GitHubError(`GitHub ${res.status} on ${path}: ${(await res.text()).slice(0, 200)}`, res.status, wait);
     }
     return (await res.json()) as T;

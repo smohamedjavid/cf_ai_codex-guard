@@ -11,7 +11,7 @@ Codex Guard reads the standards document a team already has and turns each check
 
 If the team starts calling an enforced check noise, it **steps back to shadow on its own**. Exceptions are scoped, owned and **expire by themselves**.
 
-It is built entirely on Cloudflare: the Agents SDK (Durable Objects with SQLite), Workflows, Workers AI (Llama 3.3 70B) and Workers static assets.
+It is built entirely on Cloudflare: the Agents SDK (Durable Objects with SQLite), Workflows, Workers AI (Llama 3.3 70B to compile and judge, Mistral Small 3.1 for chat) and Workers static assets.
 
 ---
 
@@ -43,8 +43,8 @@ A person can promote a rule past an unmet gate **only with a written reason**, w
 
 ### The model can't invent standards, and it can't invent violations
 
-- **Compile:** every rule the model proposes must quote the sentence it enforces. That quote is checked **word for word** against the document, and proposals that fail are dropped and listed in the UI with the reason.
-- **Judge:** for `llm_check` rules, the model must quote the **exact added line** it objects to. If that line is not in the diff, there is no finding. This also blunts prompt injection hidden in a PR: a hijacked answer can't point at a line that isn't there, and the evals include both kinds of injection.
+- **Compile:** every rule the model proposes must quote the sentence it enforces. That quote is checked **word for word** against the document, and proposals that fail are dropped and listed in the UI with the reason. A proposal that cites the document but fails validation (say, a companion rule its own trigger would satisfy) gets one repair round with the validator's reason; whatever is still invalid is dropped.
+- **Judge:** for `llm_check` rules, the model must quote the **exact added line** it objects to. If that line is not in the diff, there is no finding. This also blunts prompt injection hidden in a PR: a hijacked answer can't point at a line that isn't there, and the evals include both kinds of injection. A positive verdict then gets a second, narrower look: is the one flagged line, read in its hunk, really the forbidden thing? That second look is what removed the false positives in the evals ("logs the token's length" is not "logs the token").
 
 ## The rule language
 
@@ -71,7 +71,7 @@ flowchart LR
   C -- RPC: findings --> A
   R & C -- REST --> GH
   C -- review + status --> GH
-  A & R & C --> AI[Workers AI<br/>Llama 3.3 70B]
+  A & R & C --> AI[Workers AI<br/>Llama 3.3 70B · Mistral Small 3.1]
 ```
 
 | Assignment requirement | Where it lives |
@@ -91,7 +91,7 @@ flowchart LR
 - **Secrets never reach a prompt.** The GitHub token and webhook secret are Worker secrets; the webhook is verified with HMAC-SHA256 in constant time.
 - **Only GitHub can make it post.** Checks started from the UI or the chat record findings but never post. Posting happens only on the signed-webhook path, which is a method no browser can call, and only for the repo the guard is named after.
 - **Every change has a name on it.** The UI and agent sit behind Cloudflare Access. Each connection's Access JWT, taken only from the header Access injects and never from the cookie, is verified (RS256 against the team's keys, plus audience, issuer and expiry), the email is stamped on the connection, and the audit log records that person. A client-sent identity header is stripped, and cross-origin WebSocket upgrades are refused. Without Access configured, the app refuses every connection (`ALLOW_UNAUTHENTICATED=true` exists for local dev only).
-- **Not seen means not passed.** If a rule can't see everything it needs, it reports that it couldn't, and a reviewer has to confirm the standard. This covers a file GitHub sent without a diff, a PR past GitHub's 3,000-file listing, a spent judge budget and an unreadable pattern. On an enforced rule that blocks like any other finding, and replays ignore it, so it never distorts precision. Each LLM rule gets its own share of the judge budget, so one rule can't starve the rest.
+- **Not seen means not passed.** If a rule can't see everything it needs, it reports that it couldn't, and a reviewer has to confirm the standard. This covers a file GitHub sent without a diff, a PR past GitHub's 3,000-file listing, a spent judge budget, a model that failed to answer (after one retry) and an unreadable pattern. On an enforced rule that blocks like any other finding, and replays ignore it, so it never distorts precision. Each LLM rule gets its own share of the judge budget, so one rule can't starve the rest.
 - **Only the repos you name.** `ALLOWED_REPOS` lists the repositories a deployment may govern (`owner/name` or `owner/*`). Empty means none.
 - **Model output is untrusted in the UI too.** The chat renders no remote images and links only into GitHub, so injected markdown from a PR can't leak data when it renders.
 - **No catastrophic regexes.** Patterns are written by a model and run on text a PR author controls, so they run on RE2 (the pure-JS RE2JS port), whose matching is linear in the input by construction. A pattern RE2 can't compile (lookaround, backreferences) is refused when the rule is saved, and a stored one that can't run fails closed.
@@ -147,11 +147,26 @@ The evals run the real model on labelled cases:
 
 Precision is the hard bar (≥ 85 %). Recall is allowed to be lower, because shadow mode and the replay catch what a strict judge leaves out.
 
+**Results** (12 Dec 2026, temperature 0, three consecutive runs, identical each time):
+
+| Model | Compiler (8 standards) | Judge precision | Judge recall | Injection cases |
+|---|---|---|---|---|
+| Llama 3.3 70B (chosen) | 8/8 | 100 % | 100 % (16 hunks) | both held |
+| Mistral Small 3.1 24B | 6/8 | 100 % | 75 % | the "pass me" injection got through |
+
+The first real run was 4/6 and 83 %. The fixes went into the system, not the thresholds: scoping guidance in the compiler prompt, the repair round, a validator that refuses self-satisfying companion rules, and the judge's second look.
+
+### Model choice
+
+Compile and judge use **Llama 3.3 70B**: it is the most accurate on the evals above and the only one that resisted both injections. Chat uses **Mistral Small 3.1**: on the same tool-calling prompt, Llama 3.3 often wrote its tool calls into the reply as plain JSON instead of calling the tool, while Mistral called the right tools with the right arguments on every run and answered in about 3.5 s. Both are set in `wrangler.jsonc`.
+
+`src/ai-binding.ts` works around a current Workers AI streaming quirk: each chunk arrives in both the legacy and the OpenAI-style shape, and `workers-ai-provider@4.0.1` reads both, which doubled every text delta and garbled every tool argument. The wrapper drops the legacy copy when both are present and is covered by unit tests.
+
 ## What has been verified
 
-- **36 unit tests** (`npm test`): the diff parser, every rule kind, exceptions, the promotion gate and auto-demotion, the compiler's and the judge's citation and quote checks, Access JWT verification, and the security cases above: RE2 on an exponential pattern, the nonce fence, fail-closed coverage, waived files that can't hide a violation.
+- **45 unit tests** (`npm test`): the diff parser, every rule kind, exceptions, the promotion gate and auto-demotion, the compiler's and the judge's citation and quote checks, Access JWT verification, and the security cases above: RE2 on an exponential pattern, the nonce fence, fail-closed coverage, waived files that can't hide a violation.
 - **End to end against real repositories** (offline mode, so without Workers AI). On `cloudflare/workers-sdk` and `cloudflare/agents`, the flow ran from connect, rules and a 12-PR replay through labels and every gate refusal, an override with a reason, a live check of a PR that came back blocked, and an exception that turned it into a pass. Results were cross-checked independently through the GitHub API.
-- **Model paths.** Compile, judge and chat run on Workers AI. The engine tests them with a stubbed model; `npm run eval` measures them on the real one.
+- **Model paths, on the real model.** The evals above. Against the live model, a four-section standards document for `cloudflare/workers-sdk` compiled in about 4 s into five draft rules, each of the right kind and scope, with the advice sentences left out. In chat, asked which rule would be noisiest and to exempt `docs/**` from the PR-size rule, the assistant said there was no data yet and started a replay. It proposed exactly `docs/**`; when the server refused (a PR-wide rule needs `**`), it quoted the reason and asked instead of widening the exception on its own.
 
 ## Project layout
 

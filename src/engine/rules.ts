@@ -1,4 +1,5 @@
 import { RE2JS } from "re2js";
+import picomatch from "picomatch";
 import { z } from "zod";
 
 /**
@@ -147,6 +148,15 @@ export function validateSpec(input: unknown): { ok: true; spec: RuleSpec } | { o
     } catch (e) {
       return { ok: false, error: `pattern does not compile: ${(e as Error).message}` };
     }
+  }
+  if (parsed.data.kind === "require_companion") {
+    // "Changing db/migrations/** requires a change to db/migrations/**" is met by the trigger itself,
+    // so it can never fire. Refuse it rather than ship a rule that looks enforced and checks nothing.
+    const { when, require } = parsed.data;
+    // Only when a require glob covers a whole when glob is every trigger its own companion. A narrower
+    // require ("src/**/*.ts" needs "src/**/*.test.ts") is a real rule and must pass.
+    const selfMet = when.find((w) => require.some((r) => r === w || picomatch(r, { dot: true })(w)));
+    if (selfMet) return { ok: false, error: `require_companion is met by its own trigger (${selfMet}); a companion must be a different file` };
   }
   return { ok: true, spec: parsed.data };
 }

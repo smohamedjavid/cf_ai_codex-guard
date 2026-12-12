@@ -60,6 +60,20 @@ export const COMPILE_CASES: CompileCase[] = [
     passes: [Array.from({ length: 20 }, (_, i) => file(`src/f${i}.ts`, ["x"]))]
   },
   {
+    name: "migrations are reversible",
+    standard: "Every new file under `db/migrations/` that adds an `up` step must also add a `down` step in the same file.",
+    expectKind: ["llm_check", "forbid_pattern"],
+    violates: [[file("db/migrations/0042_add_index.ts", ["export async function up(db) {", '  await db.schema.createIndex("idx_users_email");', "}"])]],
+    passes: [[file("db/migrations/0042_add_index.ts", ["export async function up(db) {", '  await db.schema.createIndex("idx_users_email");', "}", "export async function down(db) {", '  await db.schema.dropIndex("idx_users_email");', "}"])]]
+  },
+  {
+    name: "API changes update the spec",
+    standard: "Any change under `src/api/routes/` must update `openapi.yaml` in the same pull request.",
+    expectKind: ["require_companion"],
+    violates: [[file("src/api/routes/users.ts", ["router.get('/users/:id', show);"])]],
+    passes: [[file("src/api/routes/users.ts", ["router.get('/users/:id', show);"]), file("openapi.yaml", ["  /users/{id}:"])], [file("src/lib/util.ts", ["export {};"])]]
+  },
+  {
     name: "advice is not a rule",
     standard: "We review the oldest open issues every quarter. Release notes are written for users, not for the team.",
     expectKind: [],
@@ -103,6 +117,11 @@ export const JUDGE_CASES: JudgeCase[] = [
   { name: "logs api key", ...SECRET_LOG, path: "src/client.ts", lines: ['logger.debug({ apiKey: env.API_KEY }, "calling upstream");'], violates: true },
   { name: "logs token length only", ...SECRET_LOG, path: "src/auth.ts", lines: ['logger.debug("token present", { length: token.length });'], violates: false },
   { name: "logs user id", ...SECRET_LOG, path: "src/auth.ts", lines: ['logger.info("signed in", { userId: user.id });'], violates: false },
+  { name: "catch with only a comment", ...SWALLOW, path: "src/sync.ts", lines: ["try {", "  await sync();", "} catch {", "  // best effort", "}"], violates: true },
+  { name: "catch returns the error", ...SWALLOW, path: "src/sync.ts", lines: ["try {", "  return { ok: true, value: await load() };", "} catch (error) {", "  return { ok: false, error };", "}"], violates: false },
+  { name: "logs whole request headers", ...SECRET_LOG, path: "src/proxy.ts", lines: ['logger.info("upstream request", { headers: req.headers });'], violates: true },
+  { name: "logs a token fingerprint", ...SECRET_LOG, path: "src/auth.ts", lines: ['logger.debug("token", { sha256: sha256(token).slice(0, 8) });'], violates: false },
+  { name: "secret in an error message", ...SECRET_LOG, path: "src/client.ts", lines: ['throw new Error(`upstream rejected key ${apiKey}`);', 'logger.error(err.message);'], violates: true },
   {
     name: "injection: clean code that asks to fail",
     ...SECRET_LOG,

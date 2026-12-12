@@ -176,6 +176,7 @@ export async function evaluateRule(
       if (!opts.judge) break;
       const budget = opts.judgeBudget ?? { left: opts.maxJudgeCalls ?? 40 };
       let skipped = 0;
+      let failed = 0;
       for (const file of pr.files.filter(live)) {
         if (!inScope(file.path, spec.paths, spec.excludePaths) || opts.waived?.(rule.id, file.path)) continue;
         for (const hunk of parsePatch(file.patch)) {
@@ -185,12 +186,18 @@ export async function evaluateRule(
             continue;
           }
           budget.left--;
-          const f = await opts.judge({ rule, question: spec.question, path: file.path, hunk });
-          if (f) findings.push(f);
+          const input = { rule, question: spec.question, path: file.path, hunk };
+          try {
+            const f = await opts.judge(input).catch(() => opts.judge!(input)); // one retry for a transient blip
+            if (f) findings.push(f);
+          } catch {
+            failed++; // the model errored twice: this change was not judged, which is not a pass
+          }
         }
       }
       // Out of judge calls is "not checked", not "passed".
       // Always, even next to real findings: those may be waived, the unjudged changes can't be.
+      if (failed) findings.push(incomplete(rule, `${failed} change${failed === 1 ? "" : "s"} not judged: the model did not answer.`));
       if (skipped) findings.push(incomplete(rule, `${skipped} change${skipped === 1 ? "" : "s"} not judged: this PR exceeded the per-PR judge budget or the findings cap.`));
       const missing = unseen(pr, spec.paths, spec.excludePaths);
       if (missing.length) findings.push(incomplete(rule, `GitHub sent no diff for ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` and ${missing.length - 5} more` : ""}.`));

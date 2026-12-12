@@ -15,10 +15,21 @@ export function workersAi(ai: Ai, model: string = DEFAULT_MODEL): Llm {
       ],
       max_tokens: maxTokens,
       temperature: 0
-    } as never)) as { response?: unknown };
-    const r = out?.response;
-    return typeof r === "string" ? r : JSON.stringify(r ?? "");
+    } as never)) as unknown;
+    return replyText(out);
   };
+}
+
+/**
+ * Workers AI answers in two shapes depending on the model: the classic
+ * `{ response }` and the OpenAI-compatible `{ choices: [{ message: { content } }] }`
+ * (Llama 3.3 on the REST API today). Read either; never silently return "".
+ */
+export function replyText(out: unknown): string {
+  const o = (out ?? {}) as { response?: unknown; choices?: Array<{ message?: { content?: unknown } }> };
+  const r = o.response ?? o.choices?.[0]?.message?.content;
+  if (r === undefined || r === null) throw new Error("model returned no reply");
+  return typeof r === "string" ? r : JSON.stringify(r);
 }
 
 /** Pull the first JSON value out of a model reply (tolerates ```json fences and prose). */

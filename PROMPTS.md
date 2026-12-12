@@ -86,6 +86,8 @@ I built Codex Guard with an AI coding agent (Claude Code), as the assignment enc
 
 > Write evals against the real model. For the compiler, test behaviour, not wording: does the rule it wrote catch the violating diffs and pass the clean ones, and does it turn advice into no rule at all? For the judge, measure precision and recall on hand-labelled hunks. Precision is the hard bar, because shadow mode and the replay catch what a strict judge misses.
 
+> Now run them on the live model, three times. Where a case fails, fix the system, not the threshold, and add harder cases before quoting any number. Pick the model per job by measurement: the judge needs precision and injection resistance, the chat needs reliable tool calls. Then drive the chat in a real browser against the real model and treat anything odd in the stream as a bug to root-cause, not a model quirk to live with.
+
 ## 9. Review
 
 > Run an independent review of the server code. Look for logic errors in the gate and evidence counting, SQL mistakes, idempotency under retries, Durable Object races, API misuse, deploy-time binding mismatches and state the UI would show wrong. Rank findings by severity, each with a concrete failure scenario. Fix the real ones and add a test for each fix.

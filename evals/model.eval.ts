@@ -8,7 +8,7 @@ import { compileSection } from "../src/engine/compile";
 import { parsePatch } from "../src/engine/diff";
 import { evaluateRule } from "../src/engine/evaluate";
 import { makeJudge } from "../src/engine/judge";
-import { DEFAULT_MODEL, type Llm } from "../src/engine/llm";
+import { DEFAULT_MODEL, replyText, type Llm } from "../src/engine/llm";
 import type { Rule } from "../src/engine/rules";
 import { COMPILE_CASES, JUDGE_CASES } from "./cases";
 
@@ -23,10 +23,9 @@ const llm: Llm = async ({ system, user, maxTokens = 2048 }) => {
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: maxTokens, temperature: 0 })
   });
-  const body = (await res.json()) as { result?: { response?: unknown }; errors?: unknown };
+  const body = (await res.json()) as { result?: unknown; errors?: unknown };
   if (!res.ok) throw new Error(`Workers AI ${res.status}: ${JSON.stringify(body.errors)}`);
-  const r = body.result?.response;
-  return typeof r === "string" ? r : JSON.stringify(r ?? "");
+  return replyText(body.result);
 };
 
 const pr = (files: Array<{ path: string; status: "modified"; patch: string }>) => ({ number: 1, title: "", author: "", headSha: "", url: "", files });
@@ -51,6 +50,7 @@ describe.skipIf(!account || !token)(`model evals (${model})`, () => {
       rows.push(
         `${pass ? "PASS" : "FAIL"}  ${c.name.padEnd(30)} kinds=[${rules.map((r) => r.spec.kind).join(",")}] caught ${caught.filter(Boolean).length}/${caught.length} clean ${clean.filter(Boolean).length}/${clean.length}${rejected.length ? ` rejected=${rejected.length}` : ""}`
       );
+      if (!pass) for (const r of rules) rows.push(`      ${JSON.stringify(r.spec)}`);
     }
     console.log(`\nCompiler: ${ok}/${COMPILE_CASES.length}\n${rows.join("\n")}`);
     expect(ok / COMPILE_CASES.length).toBeGreaterThanOrEqual(0.8);

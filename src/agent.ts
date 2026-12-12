@@ -2,6 +2,7 @@ import { callable, getCurrentAgent, type Connection, type ConnectionContext, typ
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import { createWorkersAI } from "workers-ai-provider";
 import { convertToModelMessages, pruneMessages, stepCountIs, streamText, tool } from "ai";
+import { withDedupedStream } from "./ai-binding";
 import { z } from "zod";
 import { compileStandards } from "./engine/compile";
 import { canPromote, DEFAULT_POLICY, precision, shouldDemote, type Label, type Policy } from "./engine/lifecycle";
@@ -498,7 +499,7 @@ export class RepoGuard extends AIChatAgent<Env, AgentState> {
   // ── Chat ─────────────────────────────────────────────────────────────
 
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
-    const workersai = createWorkersAI({ binding: this.env.AI });
+    const workersai = createWorkersAI({ binding: withDedupedStream(this.env.AI) });
     const repo = this.setting("repo") ?? "(no repo connected yet)";
     const rules = this.state.rules
       .map((r) => `${r.id} [${r.stage}] ${r.title}: ${r.describe}. Precision ${r.precision === null ? "unknown" : Math.round(r.precision * 100) + "%"}, ${r.evidence.real} real / ${r.evidence.noise} noise, flagged ${r.evidence.prsFlagged}/${r.evidence.prsReplayed} replayed PRs. Next: ${r.gate.reason}`)
@@ -515,7 +516,10 @@ ${rules || "(none yet: suggest importing the standards)"}
 
 Policy: enforce at precision >= ${Math.round(this.policy().minPrecision * 100)}% over >= ${this.policy().minLabels} labels.
 
-Be brief and concrete. Quote rule ids. Use tools to look things up instead of guessing. Never claim a rule is accurate without its measured precision. Changes (promote, exception, new rule) go through tools that a person approves.`,
+Be brief and concrete. Quote rule ids. Use tools to look things up instead of guessing. Never claim a rule is accurate without its measured precision. Changes (promote, exception, new rule) go through tools that a person approves.
+With no labelled findings or replay results, say there is no data yet and offer a replay; never guess how often a rule would fire.
+Always answer in words, not only with tool calls: say what you found, and before proposing a change say in one sentence what it does.
+If a tool returns an error, tell the person what it said and what you suggest. Speak to them directly ("you"), not about them. Never retry with a broader change (a wider path, a longer expiry, an override) unless they ask for it.`,
       messages: pruneMessages({
         messages: await convertToModelMessages(this.messages),
         toolCalls: "before-last-2-messages"
@@ -528,6 +532,8 @@ Be brief and concrete. Quote rule ids. Use tools to look things up instead of gu
   }
 
   private chatTools() {
+    // Models often send numbers as strings ({"days": "14"}). Accept digit strings, nothing looser.
+    const num = z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)]);
     const ruleId = z.string().describe("Rule id, e.g. R3");
     return {
       explainRule: tool({
@@ -540,7 +546,7 @@ Be brief and concrete. Quote rule ids. Use tools to look things up instead of gu
       }),
       explainCheck: tool({
         description: "Explain the latest Codex Guard check of a pull request: what blocked it, what ran in shadow, what was waived.",
-        inputSchema: z.object({ prNumber: z.number().int() }),
+        inputSchema: z.object({ prNumber: num.pipe(z.number().int().positive()) }),
         execute: async ({ prNumber }) => {
           const check = this.sql<CheckRow>`SELECT pr_number AS prNumber, pr_title AS prTitle, verdict, enforced, shadow, waived, created_at AS createdAt FROM checks WHERE pr_number = ${prNumber} ORDER BY id DESC LIMIT 1`[0];
           if (!check) return { error: `No check recorded for PR #${prNumber}. Offer to run one.` };
@@ -559,7 +565,7 @@ Be brief and concrete. Quote rule ids. Use tools to look things up instead of gu
       }),
       runCheck: tool({
         description: "Run Codex Guard on a pull request now, without posting to GitHub. Results arrive in the PR checks tab within a minute.",
-        inputSchema: z.object({ prNumber: z.number().int() }),
+        inputSchema: z.object({ prNumber: num.pipe(z.number().int().positive()) }),
         execute: async ({ prNumber }) => ({ started: await this.checkPullRequest(prNumber) })
       }),
       replayRules: tool({
@@ -580,13 +586,13 @@ Be brief and concrete. Quote rule ids. Use tools to look things up instead of gu
         }
       }),
       grantException: tool({
-        description: "Waive one rule for a path pattern for a limited time. Needs an owner and a reason.",
+        description: "Grant an exception: waive one existing rule for a path pattern for a limited time. Needs an owner and a reason. Use exactly the path the person asked for; never widen it.",
         inputSchema: z.object({
           ruleId,
           paths: z.string().describe("Glob, e.g. legacy/**"),
           owner: z.string().describe("GitHub handle or team that owns the exception"),
           reason: z.string(),
-          days: z.number().int().min(1).max(90)
+          days: num.pipe(z.number().int().min(1).max(90))
         }),
         needsApproval: true,
         execute: async (input) => {
@@ -598,7 +604,7 @@ Be brief and concrete. Quote rule ids. Use tools to look things up instead of gu
         }
       }),
       draftRule: tool({
-        description: "Draft a new rule from one sentence of the standards. The citation must be copied exactly from the standards document.",
+        description: "Only when the person explicitly asks for a NEW rule: draft it from one sentence of the standards document, copied exactly as the citation. Never use this for exceptions, waivers or promotions.",
         inputSchema: z.object({
           title: z.string(),
           citation: z.string(),

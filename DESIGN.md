@@ -50,13 +50,13 @@ GitHub ──webhook (HMAC)──▶ Worker ──▶ PrCheckWorkflow ──▶ 
                              │                 │                    ▲
 Browser (React UI) ──WS──────┘                 └── GitHub API       │
                                          ReplayWorkflow ────────────┘
-                              Workers AI (Llama 3.3 70B): compile, llm_check, chat
+                              Workers AI: Llama 3.3 70B (compile, llm_check), Mistral Small 3.1 (chat)
 ```
 
 - **`RepoGuard` agent**, one Durable Object per repository (Agents SDK `AIChatAgent`). It holds all state in its own SQLite: rules and their lifecycle, replay runs and labelled hits, findings, exceptions and an append-only audit log. It serves the chat, pushes live state to the UI over WebSocket, and runs the exception-expiry alarm.
 - **`ReplayWorkflow`.** Durable, retried steps, one per PR, so a 50-PR replay survives GitHub rate limits and restarts. Results go back to the agent over RPC.
 - **`PrCheckWorkflow`.** Started by the GitHub webhook. It fetches the PR files, evaluates enforced and shadow rules with active exceptions applied, records findings, and (for enforced rules only) posts one review comment and a commit status.
-- **Workers AI.** Llama 3.3 70B compiles the standards, judges `llm_check` hunks and drives the chat. The model id is configurable.
+- **Workers AI.** Llama 3.3 70B compiles the standards and judges `llm_check` hunks; Mistral Small 3.1 drives the chat, because it calls tools reliably. Both ids are configurable, and the choice was measured (README, "Model choice").
 - **UI.** React, served as Workers static assets. A rule board by lifecycle stage, a rule detail with replay evidence and label buttons, exceptions with their countdown, and the chat agent beside it.
 
 ## The chat agent
@@ -75,7 +75,7 @@ Engineers talk to it in plain language:
 - **PR content is untrusted input.** Diffs reach the LLM as data inside a random nonce fence that changes on every call, outputs are schema-validated, and evidence must match the diff verbatim. Nothing the model returns can change a rule's lifecycle; only approved tools can. Model text is neutralised before it reaches a GitHub comment, and the chat UI loads no remote images and links only into GitHub.
 - **Every change has a verified name on it.** The UI and agent sit behind Cloudflare Access. The Access JWT is verified on every connection, and the audit log records that person. Cross-origin WebSocket upgrades are refused, and an unconfigured deployment refuses every connection.
 - **Only GitHub can make it post.** Checks started from the UI or chat record findings and never post. Posting happens only on the signed-webhook path, and only for repositories on `ALLOWED_REPOS`.
-- **Not seen means not passed.** A file without a diff, a PR past GitHub's file listing, a spent judge budget, a capped rule or an unreadable pattern each produce a "not fully checked" finding. On an enforced rule it blocks; it never counts as replay evidence.
+- **Not seen means not passed.** A file without a diff, a PR past GitHub's file listing, a spent judge budget, a model that failed to answer, a capped rule or an unreadable pattern each produce a "not fully checked" finding. On an enforced rule it blocks; it never counts as replay evidence.
 - **The webhook is verified.** HMAC-SHA256 over the raw body, compared in constant time; anything unsigned is rejected.
 - **Secrets stay in the Worker.** The GitHub token and webhook secret are Worker secrets and never enter a prompt.
 - **One commit, one verdict.** A check evaluates the exact commit the webhook named. If the PR moves while its files are read, the read is retried; if it has moved past that commit, the check stops without posting and the newer commit's own check takes over.

@@ -19,9 +19,11 @@
   ],
   "migrations": [{ "new_sqlite_classes": ["RepoGuard"], "tag": "v1" }],
   "vars": {
-    // Workers AI model ids. Llama 3.3 70B is the default for rule compiling, judging and chat.
+    // Workers AI model ids, chosen by measurement (see README, "Model choice").
+    // Llama 3.3 70B compiles and judges: best on the evals, and it resisted both injection cases.
+    // Mistral Small 3.1 drives the chat: Llama 3.3 often writes tool calls as plain text.
     "RULE_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    "CHAT_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    "CHAT_MODEL": "@cf/mistralai/mistral-small-3.1-24b-instruct"
   },
   "observability": { "enabled": true }
   // Secrets (wrangler secret put): GITHUB_TOKEN, GITHUB_WEBHOOK_SECRET. See README.

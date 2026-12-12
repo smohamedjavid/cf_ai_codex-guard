@@ -347,7 +347,8 @@ function Ledger({ rule }: { rule: RuleCard }) {
         ))}
       </div>
       <p className="mt-1.5 text-[11px] text-muted">
-        {rule.precision === null ? "precision unknown" : `${Math.round(rule.precision * 100)} % precision`} · fired on {prsFlagged}/{prsReplayed} merged PRs
+        {rule.precision === null ? "precision unknown" : `${Math.round(rule.precision * 100)} % precision`} ·{" "}
+        {rule.evidence.replayDone ? `fired on ${prsFlagged}/${prsReplayed} merged PRs` : "from a replay that did not finish"}
       </p>
     </div>
   );

@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parsePatch } from "../src/engine/diff";
 import { applyExceptions, evaluatePullRequest, evaluateRule } from "../src/engine/evaluate";
 import { compileSection, splitSections } from "../src/engine/compile";
-import { framed, makeJudge, matchAddedLine } from "../src/engine/judge";
+import { CONFIRM_SYSTEM, framed, makeJudge, matchAddedLine } from "../src/engine/judge";
 import { canPromote, shouldDemote } from "../src/engine/lifecycle";
-import { extractJson } from "../src/engine/llm";
+import { extractJson, replyText } from "../src/engine/llm";
+import { dedupeStreamShapes } from "../src/ai-binding";
+import { GitHub } from "../src/github";
 import { validateSpec, type PullRequest, type Rule } from "../src/engine/rules";
 
 const patch = `@@ -10,3 +10,5 @@ export function login(user) {
@@ -244,16 +246,39 @@ describe("compiler", () => {
     expect(out.rejected.map((r) => r.title)).toEqual(["Made up", "Bad regex"]);
     expect(out.rejected[0].reason).toMatch(/not in the document/);
   });
+
+  it("gives a refused rule one repair round with the validator's reason", async () => {
+    const prompts: string[] = [];
+    const replies = [
+      [{ title: "Reversible", citation: "Every migration ships with a test.", spec: { kind: "require_companion", when: ["migrations/**"], require: ["migrations/**"] } }],
+      [
+        { title: "Reversible", citation: "Every migration ships with a test.", spec: { kind: "require_companion", when: ["migrations/**"], require: ["test/**"] } },
+        { title: "Sneaked in", citation: "We like clean code.", spec: { kind: "limit", metric: "files_per_pr", max: 1 } }
+      ]
+    ];
+    const llm = async ({ user }: { user: string }) => (prompts.push(user), JSON.stringify(replies[prompts.length - 1]));
+    const out = await compileSection(llm, splitSections(md)[0]);
+    expect(prompts[1]).toMatch(/met by its own trigger/);
+    expect(out.rules.map((r) => r.title)).toEqual(["Reversible"]);
+    expect(out.rejected).toEqual([]);
+  });
 });
 
 describe("judge", () => {
   const hunk = parsePatch(patch)[0];
   const r = rule({ kind: "llm_check", question: "Does it log a secret?", paths: ["**"], excludePaths: [] });
 
-  it("keeps a violation that quotes a real added line", async () => {
-    const judge = makeJudge(async () => '```json\n{"violates":true,"quote":"console.log(\\"token\\", session.token);","explanation":"Logs the session token."}\n```');
-    const f = await judge({ rule: r, question: "q", path: "a.ts", hunk });
+  const VERDICT = '```json\n{"violates":true,"quote":"console.log(\\"token\\", session.token);","explanation":"Logs the session token."}\n```';
+  const scripted = (confirm: string) => async ({ system }: { system: string }) => (system === CONFIRM_SYSTEM ? confirm : VERDICT);
+
+  it("keeps a violation that quotes a real added line and survives the second look", async () => {
+    const f = await makeJudge(scripted('{"confirmed":true}'))({ rule: r, question: "q", path: "a.ts", hunk });
     expect(f?.line).toBe(11);
+  });
+
+  it("drops a violation the second look does not confirm, or answers unreadably", async () => {
+    expect(await makeJudge(scripted('{"confirmed":false}'))({ rule: r, question: "q", path: "a.ts", hunk })).toBeNull();
+    expect(await makeJudge(scripted("maybe"))({ rule: r, question: "q", path: "a.ts", hunk })).toBeNull();
   });
 
   it("fences the diff with a per-call nonce the diff can't forge", () => {
@@ -295,5 +320,102 @@ describe("text posted to GitHub", () => {
     expect(out).not.toContain("<img");
     expect(out).not.toContain("\n");
     expect(out).toContain("@\u200boctocat");
+  });
+});
+
+describe("replyText", () => {
+  it("reads both Workers AI reply shapes and refuses an empty one", () => {
+    expect(replyText({ response: "ok" })).toBe("ok");
+    expect(replyText({ choices: [{ message: { content: "ok" } }] })).toBe("ok");
+    expect(() => replyText({})).toThrow();
+    expect(() => replyText(undefined)).toThrow();
+  });
+});
+
+describe("validateSpec: require_companion", () => {
+  it("refuses a companion rule its own trigger satisfies", () => {
+    expect(validateSpec({ kind: "require_companion", when: ["db/migrations/**"], require: ["db/migrations/**"] }).ok).toBe(false);
+    expect(validateSpec({ kind: "require_companion", when: ["packages/**"], require: [".changeset/*.md"] }).ok).toBe(true);
+    expect(validateSpec({ kind: "require_companion", when: ["src/**/*.ts"], require: ["src/**/*.test.ts"] }).ok).toBe(true);
+  });
+});
+
+describe("Workers AI tool-call stream", () => {
+  it("drops the legacy copies from chunks that also carry choices[0].delta, and nothing else", async () => {
+    const tc = [{ index: 0, function: { arguments: '{"days": "14"}' } }];
+    const sse = [
+      `data: ${JSON.stringify({ tool_calls: tc, choices: [{ delta: { tool_calls: tc } }] })}`,
+      `data: ${JSON.stringify({ tool_calls: tc })}`,
+      `data: ${JSON.stringify({ response: "hi", choices: [{ delta: { content: "hi" } }] })}`,
+      `data: ${JSON.stringify({ response: "hi" })}`,
+      "data: [DONE]",
+      ""
+    ].join("\n");
+    const bytes = new TextEncoder().encode(sse);
+    // Split mid-line to prove lines are reassembled across chunks.
+    const src = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(bytes.slice(0, 17)); c.enqueue(bytes.slice(17)); c.close(); } });
+    const out = await new Response(src.pipeThrough(dedupeStreamShapes())).text();
+    const lines = out.split("\n").filter(Boolean);
+    expect(JSON.parse(lines[0].slice(6))).toEqual({ choices: [{ delta: { tool_calls: tc } }] });
+    expect(JSON.parse(lines[1].slice(6))).toEqual({ tool_calls: tc }); // no OpenAI copy: kept
+    expect(JSON.parse(lines[2].slice(6))).toEqual({ choices: [{ delta: { content: "hi" } }] });
+    expect(lines.slice(3)).toEqual([`data: ${JSON.stringify({ response: "hi" })}`, "data: [DONE]"]);
+  });
+});
+
+describe("GitHub errors", () => {
+  it("turns a rate-limit 403 into a readable message with the wait", async () => {
+    const reset = String(Math.floor(Date.now() / 1000) + 600);
+    vi.stubGlobal("fetch", async () => new Response('{"message":"API rate limit exceeded for 1.2.3.4."}', { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset } }));
+    try {
+      const err = await new GitHub().listMergedPulls("o/r", 5).catch((e: Error) => e);
+      expect(String(err)).toMatch(/rate limit was reached\. Try again in about 10 minutes\. Without a GitHub token/);
+      expect(String(err)).not.toContain("1.2.3.4");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("review fixes", () => {
+  const md2 = "## Logging\nNever log access tokens or API keys.\n";
+  it("keeps accepted rules when the repair call fails", async () => {
+    let n = 0;
+    const llm = async () => {
+      if (n++ === 0)
+        return JSON.stringify([
+          { title: "Good", citation: "Never log access tokens or API keys.", spec: { kind: "llm_check", question: "Does it log a secret?", paths: ["**"] } },
+          { title: "Bad", citation: "Never log access tokens or API keys.", spec: { kind: "forbid_pattern", pattern: "(" } }
+        ]);
+      throw new Error("model returned no reply");
+    };
+    const out = await compileSection(llm, splitSections(md2)[0]);
+    expect(out.rules.map((r) => r.title)).toEqual(["Good"]);
+    expect(out.rejected.map((r) => r.title)).toEqual(["Bad"]);
+  });
+
+  it("marks a change the model failed to judge as not checked, never as passed", async () => {
+    const r = rule({ kind: "llm_check", question: "q?", paths: ["**"], excludePaths: [] });
+    const out = await evaluateRule(r, pr([{ path: "a.ts", status: "modified", patch: "@@ -1,1 +1,2 @@\n x\n+y" }]), {
+      judge: async () => {
+        throw new Error("model returned no reply");
+      }
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0].incomplete).toBe(true);
+    expect(out[0].evidence).toMatch(/model did not answer/);
+  });
+
+  it("stream fix keeps the only copy and handles CRLF", async () => {
+    const lines = [
+      `data: ${JSON.stringify({ response: "Hi", choices: [{ delta: { role: "assistant" } }] })}\r`,
+      `data: ${JSON.stringify({ response: "Hi", choices: [{ delta: { content: "Hi" } }] })}\r`,
+      ""
+    ].join("\n");
+    const out = await new Response(new Response(lines).body!.pipeThrough(dedupeStreamShapes())).text();
+    const [a, b] = out.split("\n").filter(Boolean);
+    expect(JSON.parse(a.slice(6)).response).toBe("Hi"); // role-only delta: the legacy copy is the only one
+    expect(JSON.parse(b.slice(6))).toEqual({ choices: [{ delta: { content: "Hi" } }] });
+    expect(out).not.toContain("\r");
   });
 });

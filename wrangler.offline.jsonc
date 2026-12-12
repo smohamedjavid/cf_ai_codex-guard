@@ -20,7 +20,7 @@
   "vars": {
     // Workers AI model ids. Llama 3.3 70B is the default for rule compiling, judging and chat.
     "RULE_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    "CHAT_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    "CHAT_MODEL": "@cf/mistralai/mistral-small-3.1-24b-instruct"
   },
   "observability": { "enabled": true }
   // Secrets (wrangler secret put): GITHUB_TOKEN, GITHUB_WEBHOOK_SECRET. See README.
