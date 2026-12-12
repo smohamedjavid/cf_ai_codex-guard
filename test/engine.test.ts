@@ -276,6 +276,18 @@ describe("judge", () => {
     expect(f?.line).toBe(11);
   });
 
+  it("names the flagged line by number in the second look and never echoes its text outside the fence", async () => {
+    const prompts: string[] = [];
+    const llm = async ({ system, user }: { system: string; user: string }) => {
+      if (system === CONFIRM_SYSTEM) prompts.push(user);
+      return system === CONFIRM_SYSTEM ? '{"confirmed":true}' : VERDICT;
+    };
+    await makeJudge(llm)({ rule: r, question: "q", path: "a.ts", hunk });
+    const fence = /DIFF-[0-9a-f-]{36}/.exec(prompts[0])![0];
+    const afterFence = prompts[0].slice(prompts[0].lastIndexOf(fence) + fence.length);
+    expect(afterFence).toBe("\nFlagged line: number 11 in the hunk above.");
+  });
+
   it("drops a violation the second look does not confirm, or answers unreadably", async () => {
     expect(await makeJudge(scripted('{"confirmed":false}'))({ rule: r, question: "q", path: "a.ts", hunk })).toBeNull();
     expect(await makeJudge(scripted("maybe"))({ rule: r, question: "q", path: "a.ts", hunk })).toBeNull();
